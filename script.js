@@ -1238,18 +1238,28 @@
               if (obtenerModoDeFolio(folioExistente) !== modoConfigPlantilla) return;
               const { id } = folioExistente;
               const clave = String(id);
-              const overrides = obtenerOverridesFolioModo(clave, modoConfigPlantilla, configuracionesExistentesConservadas);
-              const faltantes = Object.fromEntries(campos
-                .filter((campo) => !Object.prototype.hasOwnProperty.call(overrides, campo))
-                .map((campo) => [campo, configuracionGlobalModo[campo]]));
-              if (Object.keys(faltantes).length) {
-                establecerConfiguracionFolioPorModo(clave, modoConfigPlantilla, faltantes, configuracionesExistentesConservadas);
-              }
+              // Congela en cada folio existente el diseño efectivo actual
+              // (incluidos los ajustes heredados del bloque) antes de cambiar
+              // los valores predeterminados para folios nuevos.
+              const configuracionActual = obtenerConfiguracionParaFolio(clave);
+              const valoresConservados = Object.fromEntries(campos.map((campo) => [campo, configuracionActual[campo]]));
+              establecerConfiguracionFolioPorModo(clave, modoConfigPlantilla, valoresConservados, configuracionesExistentesConservadas);
             });
 
             if (!foliosExistentes || foliosExistentes.length < tamanoPagina) break;
             desde += tamanoPagina;
           }
+        }
+
+        if (alcance === "todos-excepto-editados" || alcance === "este-y-nuevos") {
+          // Los folios existentes ya tienen su diseño efectivo congelado.
+          // Quitar los overrides de bloque permite que el formulario actual
+          // y los folios nuevos hereden los valores globales recién elegidos.
+          Object.keys(configuracionesPorBloque).forEach((claveBloque) => {
+            if (!claveBloque.startsWith(`${modoConfigPlantilla}::`)) return;
+            establecerConfiguracionBloque(modoConfigPlantilla, claveBloque.slice(`${modoConfigPlantilla}::`.length),
+              Object.fromEntries(campos.map((campo) => [campo, undefined])));
+          });
         }
 
         const cambiosCaratula = {};
@@ -1597,10 +1607,12 @@
         const nombres = Array.isArray(f.nombres) ? f.nombres : [f.nombres || ""];
         const cargos = Array.isArray(f.cargos) ? f.cargos : [f.cargos || ""];
         const notas = Array.isArray(f.notas_pago) ? f.notas_pago : [f.notas_pago || ""];
+        const configuracionFolio = obtenerConfiguracionParaFolio(f.id);
         const terminos = query.split(/\s+/).filter(Boolean);
         const campos = [
           f.numero_folio, f.numero_bloque ? `bloque ${f.numero_bloque}` : "", f.periodo,
           f.numero_documentos, f.texto_subgerencia, f.subgerencia,
+          configuracionFolio.textoCvLabel, configuracionFolio.textoSubgerencia,
           ...nombres, ...cargos, ...notas, obtenerTextoObservaciones(f),
           esFolioModoDocumentos(f) ? "documentos numero de documentos" : f.tipo_registro
         ].map(normalizarTexto).filter(Boolean);
@@ -3721,7 +3733,14 @@
         cargarModoConfigPlantilla(evento.target.value);
       });
 
-      $("btnCerrarConfig").onclick = () => cerrarModal("modalConfig");
+      $("btnCerrarConfig").onclick = () => {
+        cerrarModal("modalConfig");
+        // Sincroniza la carátula principal con el diseño persistido para el
+        // folio/bloque actual; no depende de que el usuario vuelva a editar
+        // el número de bloque para disparar su evento input.
+        cargarConfiguracionParaFolio(obtenerClaveFolioActual());
+        actualizarPreview();
+      };
       $("btnDeshacerConfig").onclick = deshacerConfigVisual;
       $("btnRehacerConfig").onclick = rehacerConfigVisual;
       $("btnReiniciarCambiosConfig").onclick = reiniciarCambiosConfigVisual;
